@@ -269,13 +269,10 @@ export class DemoEngine {
     this.schedule(1_000, () => this.updatePod(CHECKOUT_POD, { restart_count: 2 }));
 
     this.pvcs = clonePvcs(DEMO_PVC_CRISIS);
-    // emit with both disk events and then add anomalies and causal candidates
-    this.emitStorageUpdate(buildStorageReport(this.pvcs, [], [], this.demoDiskPressureEvents));
-    this.schedule(400, () => {
-      this.emitStorageUpdate(buildStorageReport(this.pvcs, DEMO_IO_ANOMALIES, [], this.demoDiskPressureEvents));
-    });
     this.schedule(800, () => {
-      this.emitStorageUpdate(buildStorageReport(this.pvcs, DEMO_IO_ANOMALIES, this.demoCausalCandidates, this.demoDiskPressureEvents));
+      this.emitStorageUpdate(
+        buildStorageReport(this.pvcs, DEMO_IO_ANOMALIES, this.demoCausalCandidates, this.demoDiskPressureEvents),
+      );
     });
   }
 
@@ -412,7 +409,7 @@ export class DemoEngine {
     });
 
     this.pvcs = clonePvcs(DEMO_PVC_HEALTHY);
-    this.emitStorageUpdate(buildStorageReport(this.pvcs, [], []));
+    this.emitStorageUpdate(buildStorageReport(this.pvcs, [], this.demoCausalCandidates, this.demoDiskPressureEvents));
   }
 
   private runPhase7Fast(): void {
@@ -513,7 +510,7 @@ export class DemoEngine {
 
   private runPhase9Loop(): void {
     this.phase = 9;
-    this.schedule(2_000, () => {
+    this.schedule(8_000, () => {
       this.start();
     });
   }

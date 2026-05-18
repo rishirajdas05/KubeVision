@@ -4,8 +4,18 @@ import { useClusterStore } from "../store/clusterStore";
 import type { LiveMessage } from "../types";
 
 const DEFAULT_WS_URL = import.meta.env.VITE_WS_URL ?? "ws://localhost:8000/ws/live";
-const IS_DEMO_MODE =
-  import.meta.env.VITE_DEMO_MODE === "true" || !import.meta.env.VITE_API_BASE_URL;
+
+function isDemoMode(): boolean {
+  if (import.meta.env.VITE_DEMO_MODE === "true") {
+    return true;
+  }
+  if (typeof window === "undefined") {
+    return !import.meta.env.VITE_API_BASE_URL;
+  }
+  return new URLSearchParams(window.location.search).has("demo") || !import.meta.env.VITE_API_BASE_URL;
+}
+
+const IS_DEMO_MODE = isDemoMode();
 
 export function useWebSocket(url = DEFAULT_WS_URL): void {
   useDemoMode(IS_DEMO_MODE);

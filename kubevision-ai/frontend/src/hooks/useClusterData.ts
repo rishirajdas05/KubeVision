@@ -14,8 +14,18 @@ import type {
 } from "../types";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
-const IS_DEMO_MODE =
-  import.meta.env.VITE_DEMO_MODE === "true" || !import.meta.env.VITE_API_BASE_URL;
+
+function isDemoMode(): boolean {
+  if (import.meta.env.VITE_DEMO_MODE === "true") {
+    return true;
+  }
+  if (typeof window === "undefined") {
+    return !import.meta.env.VITE_API_BASE_URL;
+  }
+  return new URLSearchParams(window.location.search).has("demo") || !import.meta.env.VITE_API_BASE_URL;
+}
+
+const IS_DEMO_MODE = isDemoMode();
 
 async function fetchJson<T>(path: string): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`);
