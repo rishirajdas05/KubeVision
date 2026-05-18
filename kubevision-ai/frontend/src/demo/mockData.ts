@@ -299,15 +299,66 @@ export const DEMO_IO_ANOMALIES: IOAnomaly[] = [
   },
 ];
 
-export const DEMO_CAUSAL_CANDIDATES: CausalCandidate[] = [
-  {
-    source_pod: "postgres-primary",
-    target_pod: "checkoutservice",
-    lag_seconds: 75,
-    io_spike_ratio: 13.9,
-    confidence: 0.87,
-  },
-];
+// Runtime generators for disk pressure events and causal candidates
+export const makeDemoDiskPressureEvents = (): any[] => {
+  const now = Date.now();
+  return [
+    {
+      id: "dpe_001",
+      pod_name: "postgres-primary",
+      node_name: "k3s-node-01",
+      timestamp: new Date(now - 4 * 60 * 1000).toISOString(),
+      duration_seconds: 187,
+      capacity_used_pct: 0.89,
+      trigger_metric: "kubelet_volume_stats_used_bytes",
+      resolved: false,
+      linked_causal_candidate_id: "cc_001",
+    },
+    {
+      id: "dpe_002",
+      pod_name: "postgres-primary",
+      node_name: "k3s-node-01",
+      timestamp: new Date(now - 22 * 60 * 1000).toISOString(),
+      duration_seconds: 43,
+      capacity_used_pct: 0.86,
+      trigger_metric: "kubelet_volume_stats_used_bytes",
+      resolved: true,
+      linked_causal_candidate_id: null,
+    },
+  ];
+};
+
+export const makeDemoCausalCandidates = (): CausalCandidate[] => {
+  const now = Date.now();
+  return [
+    {
+      id: "cc_001",
+      source_pod: "postgres-primary",
+      target_pod: "checkoutservice",
+      lag_seconds: 75,
+      io_spike_ratio: 13.9,
+      confidence: 0.87,
+      source_metric: "write_iops",
+      source_value: 312.7,
+      source_baseline: 22.5,
+      target_event: "OOMKilled (exit code 137)",
+      timestamp: new Date(now - 3 * 60 * 1000).toISOString(),
+    },
+    {
+      id: "cc_002",
+      source_pod: "postgres-primary",
+      target_pod: "cartservice",
+      lag_seconds: 112,
+      io_spike_ratio: 13.9,
+      confidence: 0.61,
+      source_metric: "capacity_used_pct",
+      source_value: 0.89,
+      source_baseline: 0.34,
+      target_event: "Liveness probe failed (timeout)",
+      timestamp: new Date(now - 2 * 60 * 1000).toISOString(),
+    },
+  ];
+};
 
 const buildAgent = (
   agent_id: string,
@@ -328,38 +379,38 @@ const buildAgent = (
 });
 
 export const DEMO_AGENTS_IDLE: AgentStatus[] = [
-  buildAgent("cpu_agent", "CPU Agent", "idle", 12, 2, null, "Monitoring"),
-  buildAgent("memory_agent", "Memory Agent", "idle", 12, 1, null, "Monitoring"),
-  buildAgent("storage_agent", "Storage Agent", "idle", 5, 3, null, "Monitoring"),
-  buildAgent("log_agent", "Log/IO Agent", "idle", 12, 5, null, "Monitoring"),
+  buildAgent("cpu_agent", "CPU Agent", "idle", 10, 2, null, "All pods within baseline · 10 watched"),
+  buildAgent("memory_agent", "Memory Agent", "idle", 10, 1, null, "No memory pressure · 10 pods"),
+  buildAgent("storage_agent", "Storage Agent", "idle", 5, 3, null, "No I/O anomalies · 5 PVCs watched"),
+  buildAgent("log_agent", "Log/IO Agent", "idle", 10, 5, null, "No errors · 10 pods · last 30m"),
 ];
 
 export const DEMO_AGENTS_PHASE1: AgentStatus[] = [
-  buildAgent("cpu_agent", "CPU Agent", "idle", 12, 2, null, "Monitoring"),
-  buildAgent("memory_agent", "Memory Agent", "analyzing", 12, 1, "postgres-primary", "Analyzing..."),
-  buildAgent("storage_agent", "Storage Agent", "anomaly", 5, 3, "postgres-primary", "PVC write spike detected"),
-  buildAgent("log_agent", "Log/IO Agent", "idle", 12, 5, null, "Monitoring"),
+  buildAgent("cpu_agent", "CPU Agent", "idle", 10, 2, null, "All pods within baseline · 10 watched"),
+  buildAgent("memory_agent", "Memory Agent", "analyzing", 10, 1, "postgres-primary", "Analyzing postgres-primary working set..."),
+  buildAgent("storage_agent", "Storage Agent", "anomaly", 5, 3, "postgres-primary", "1 I/O spike · 5 PVCs"),
+  buildAgent("log_agent", "Log/IO Agent", "idle", 10, 5, null, "No errors · 10 pods · last 30m"),
 ];
 
 export const DEMO_AGENTS_PHASE2: AgentStatus[] = [
-  buildAgent("cpu_agent", "CPU Agent", "idle", 12, 2, null, "Monitoring"),
-  buildAgent("memory_agent", "Memory Agent", "critical", 12, 1, "postgres-primary", "postgres-primary flagged"),
-  buildAgent("storage_agent", "Storage Agent", "critical", 5, 3, "postgres-primary", "PVC write 13.9x baseline"),
-  buildAgent("log_agent", "Log/IO Agent", "analyzing", 12, 5, "checkoutservice", "Reviewing error logs"),
+  buildAgent("cpu_agent", "CPU Agent", "idle", 10, 2, null, "All pods within baseline · 10 watched"),
+  buildAgent("memory_agent", "Memory Agent", "critical", 10, 1, "postgres-primary", "postgres-primary OOMKill imminent · 94% of limit"),
+  buildAgent("storage_agent", "Storage Agent", "critical", 5, 3, "postgres-primary", "postgres-data 13.9x baseline · 89% capacity"),
+  buildAgent("log_agent", "Log/IO Agent", "analyzing", 10, 5, "checkoutservice", "Reviewing error logs"),
 ];
 
 export const DEMO_AGENTS_PHASE3: AgentStatus[] = [
-  buildAgent("cpu_agent", "CPU Agent", "analyzing", 12, 2, "checkoutservice", "Checking cascade"),
-  buildAgent("memory_agent", "Memory Agent", "critical", 12, 1, "postgres-primary", "postgres-primary flagged"),
-  buildAgent("storage_agent", "Storage Agent", "critical", 5, 3, "postgres-primary", "PVC write 13.9x baseline"),
-  buildAgent("log_agent", "Log/IO Agent", "anomaly", 12, 5, "checkoutservice", "OOMKill detected"),
+  buildAgent("cpu_agent", "CPU Agent", "anomaly", 10, 2, null, "2 anomalies correlated · 10 pods"),
+  buildAgent("memory_agent", "Memory Agent", "critical", 10, 1, "postgres-primary", "postgres-primary OOMKill imminent · 94% of limit"),
+  buildAgent("storage_agent", "Storage Agent", "critical", 5, 3, "postgres-primary", "postgres-data 13.9x baseline · 89% capacity"),
+  buildAgent("log_agent", "Log/IO Agent", "anomaly", 10, 5, "checkoutservice", "OOMKill detected in checkoutservice logs"),
 ];
 
 export const DEMO_AGENTS_PHASE4: AgentStatus[] = [
-  buildAgent("cpu_agent", "CPU Agent", "idle", 12, 2, null, "Monitoring"),
-  buildAgent("memory_agent", "Memory Agent", "idle", 12, 1, null, "Monitoring"),
-  buildAgent("storage_agent", "Storage Agent", "idle", 5, 3, null, "Monitoring"),
-  buildAgent("log_agent", "Log/IO Agent", "idle", 12, 5, null, "Monitoring"),
+  buildAgent("cpu_agent", "CPU Agent", "idle", 10, 2, null, "All pods within baseline · 10 watched"),
+  buildAgent("memory_agent", "Memory Agent", "idle", 10, 1, null, "No memory pressure · 10 pods"),
+  buildAgent("storage_agent", "Storage Agent", "idle", 5, 3, null, "No I/O anomalies · 5 PVCs watched"),
+  buildAgent("log_agent", "Log/IO Agent", "idle", 10, 5, null, "No errors · 10 pods · last 30m"),
 ];
 
 export const generateTimeSeriesHistory = (

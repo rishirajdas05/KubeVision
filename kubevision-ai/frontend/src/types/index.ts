@@ -123,9 +123,15 @@ export interface PVCMetrics {
 }
 
 export interface DiskPressureEvent {
+  id: string;
   pod_name: string;
+  node_name?: string;
   timestamp: string;
   duration_seconds: number;
+  capacity_used_pct?: number;
+  trigger_metric?: string;
+  resolved?: boolean;
+  linked_causal_candidate_id?: string | null;
 }
 
 export interface IOAnomaly {
@@ -139,11 +145,17 @@ export interface IOAnomaly {
 }
 
 export interface CausalCandidate {
+  id?: string;
   source_pod: string;
   target_pod: string;
   lag_seconds: number;
   io_spike_ratio: number;
   confidence: number;
+  source_metric?: string;
+  source_value?: number;
+  source_baseline?: number;
+  target_event?: string;
+  timestamp?: string;
 }
 
 export interface StorageAgentReport {

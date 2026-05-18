@@ -17,7 +17,8 @@ import {
   DEMO_AGENTS_PHASE2,
   DEMO_AGENTS_PHASE3,
   DEMO_AGENTS_PHASE4,
-  DEMO_CAUSAL_CANDIDATES,
+  makeDemoCausalCandidates,
+  makeDemoDiskPressureEvents,
   DEMO_DAG_BASELINE,
   DEMO_DAG_CASCADE,
   DEMO_INCIDENT_COLD,
@@ -74,9 +75,10 @@ const buildStorageReport = (
   pvcs: PVCMetrics[],
   ioAnomalies: IOAnomaly[] = [],
   causalCandidates: CausalCandidate[] = [],
+  diskEvents: any[] = [],
 ): StorageAgentReport => ({
   pvcs: clonePvcs(pvcs),
-  disk_pressure_events: [],
+  disk_pressure_events: diskEvents,
   io_anomalies: ioAnomalies,
   high_write_pods: pvcs.filter(
     (pvc) => pvc.write_iops_baseline > 0 && pvc.write_iops > pvc.write_iops_baseline * 2.5,
@@ -92,15 +94,25 @@ export class DemoEngine {
   private intervals: Array<ReturnType<typeof setInterval>> = [];
   private pods: Record<string, PodMetrics> = deepClonePods(DEMO_PODS);
   private pvcs: PVCMetrics[] = clonePvcs(DEMO_PVC_HEALTHY);
+  private demoDiskPressureEvents: any[] = [];
+  private demoCausalCandidates: CausalCandidate[] = [];
 
   start(): void {
     this.stop();
     this.phase = 0;
     this.pods = deepClonePods(DEMO_PODS);
     this.pvcs = clonePvcs(DEMO_PVC_HEALTHY);
+    // recompute demo event timestamps at loop start so times read as recent
+    try {
+      this.demoDiskPressureEvents = makeDemoDiskPressureEvents();
+      this.demoCausalCandidates = makeDemoCausalCandidates();
+    } catch (e) {
+      this.demoDiskPressureEvents = [];
+      this.demoCausalCandidates = [];
+    }
     this.emitDag(DEMO_DAG_BASELINE);
     this.emitPods();
-    this.emitStorageUpdate(buildStorageReport(this.pvcs));
+    this.emitStorageUpdate(buildStorageReport(this.pvcs, [], [], []));
     this.emitAgentStatusUpdate(DEMO_AGENTS_IDLE);
 
     this.schedule(PHASE_TIMES.phase1, () => this.runPhase1());
@@ -238,7 +250,9 @@ export class DemoEngine {
             }
           : pvc,
       );
-      this.emitStorageUpdate(buildStorageReport(this.pvcs));
+      // Phase1 shows a resolved historical disk pressure event first
+      const resolvedEvent = this.demoDiskPressureEvents[1] ? [this.demoDiskPressureEvents[1]] : [];
+      this.emitStorageUpdate(buildStorageReport(this.pvcs, [], [], resolvedEvent));
       step += 1;
       if (step > 10) {
         clearInterval(writeInterval);
@@ -255,12 +269,13 @@ export class DemoEngine {
     this.schedule(1_000, () => this.updatePod(CHECKOUT_POD, { restart_count: 2 }));
 
     this.pvcs = clonePvcs(DEMO_PVC_CRISIS);
-    this.emitStorageUpdate(buildStorageReport(this.pvcs));
+    // emit with both disk events and then add anomalies and causal candidates
+    this.emitStorageUpdate(buildStorageReport(this.pvcs, [], [], this.demoDiskPressureEvents));
     this.schedule(400, () => {
-      this.emitStorageUpdate(buildStorageReport(this.pvcs, DEMO_IO_ANOMALIES));
+      this.emitStorageUpdate(buildStorageReport(this.pvcs, DEMO_IO_ANOMALIES, [], this.demoDiskPressureEvents));
     });
     this.schedule(800, () => {
-      this.emitStorageUpdate(buildStorageReport(this.pvcs, DEMO_IO_ANOMALIES, DEMO_CAUSAL_CANDIDATES));
+      this.emitStorageUpdate(buildStorageReport(this.pvcs, DEMO_IO_ANOMALIES, this.demoCausalCandidates, this.demoDiskPressureEvents));
     });
   }
 

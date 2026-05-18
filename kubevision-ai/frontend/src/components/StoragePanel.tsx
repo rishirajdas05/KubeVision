@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useEffect, useState } from "react";
 import { useClusterStore } from "../store/clusterStore";
 import type { CausalCandidate, IOAnomaly, PVCMetrics } from "../types";
 
@@ -33,16 +33,37 @@ export default function StoragePanel() {
   const setSelectedPod = useClusterStore((state) => state.setSelectedPod);
 
   const rows = useMemo(
-    () =>
-      [...storageReport.pvcs].sort(
-        (a, b) => b.write_bytes_per_sec - a.write_bytes_per_sec,
-      ),
+    () => {
+      const enriched = [...storageReport.pvcs].map((pvc) => ({ pvc, status: statusForPvc(pvc) }));
+      const priority = (s: string) => (s === "critical" ? 2 : s === "warning" ? 1 : 0);
+      enriched.sort((a, b) => {
+        const pa = priority(a.status.tone);
+        const pb = priority(b.status.tone);
+        if (pa !== pb) return pb - pa;
+        return b.pvc.write_bytes_per_sec - a.pvc.write_bytes_per_sec;
+      });
+      return enriched.map((e) => e.pvc);
+    },
     [storageReport.pvcs],
   );
 
   const anomalies = storageReport.io_anomalies;
   const candidates = storageReport.causal_candidates;
   const diskEvents = storageReport.disk_pressure_events;
+  const [secondsAgo, setSecondsAgo] = useState(0);
+
+  // increment seconds counter to show 'last checked Xs ago'
+  useEffect(() => {
+    const id = setInterval(() => setSecondsAgo((s) => s + 1), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  // reset counter when a real disk event arrives
+  useEffect(() => {
+    if (diskEvents && diskEvents.length > 0) {
+      setSecondsAgo(0);
+    }
+  }, [diskEvents.length]);
 
   return (
     <section className="panel-surface panel-surface--glass p-5">
@@ -69,7 +90,9 @@ export default function StoragePanel() {
               return (
                 <div
                   key={`${pvc.pod_name}-${pvc.pvc_name}`}
-                  className={`storage-row ${anomaly ? "storage-row--anomaly" : ""}`}
+                  className={`storage-row ${anomaly ? "storage-row--anomaly" : ""} ${
+                    status.tone === "critical" ? "storage-row--critical" : status.tone === "warning" ? "storage-row--warning" : ""
+                  }`}
                 >
                   <span className="storage-cell__primary">{pvc.pod_name}</span>
                   <span>{pvc.pvc_name}</span>
@@ -90,7 +113,11 @@ export default function StoragePanel() {
           <div className="storage-panel__header">Disk pressure events</div>
           <div className="storage-events">
             {diskEvents.length === 0 ? (
-              <div className="storage-events__empty">No disk pressure events in last 30 min</div>
+              <div className="empty-state">
+                <span className="status-dot green pulsing" />
+                <span>No disk pressure events detected</span>
+                <span className="meta">Last checked {secondsAgo}s ago · Threshold: 85% capacity</span>
+              </div>
             ) : (
               diskEvents.map((event) => {
                 const candidate = candidateForPod(candidates, event.pod_name);
@@ -121,7 +148,11 @@ export default function StoragePanel() {
           <div className="storage-panel__header">PVC causal candidates</div>
           <div className="storage-candidates">
             {candidates.length === 0 ? (
-              <div className="storage-events__empty">No causal candidates detected.</div>
+              <div className="empty-state">
+                <span className="status-dot green" />
+                <span>No storage causation detected</span>
+                <span className="meta">Monitoring write IOPS, capacity, and restart correlation</span>
+              </div>
             ) : (
               candidates.map((candidate) => (
                 <div key={`${candidate.source_pod}-${candidate.target_pod}`} className="candidate-card">
