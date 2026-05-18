@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
@@ -16,6 +16,7 @@ from causal.engine import CausalDiscoveryEngine
 from causal.prometheus_client import PrometheusClient
 from config import Settings
 from memory.store import MemoryMatch, MemoryStore
+from agents.storage_agent import StorageAgent
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +59,7 @@ class SupervisorAgent:
 		self.prometheus_client = prometheus_client
 		self.causal_engine = causal_engine
 		self.memory_store = memory_store
+		self.storage_agent = StorageAgent(prometheus_client)
 
 	async def analyze_incident(self, affected_pod: str, namespace: str) -> tuple[dict[str, Any], SupervisorRecommendation]:
 		evidence = await self._collect_evidence(affected_pod, namespace)
@@ -94,9 +96,20 @@ class SupervisorAgent:
 			except Exception:
 				logger.exception("Supervisor failed to refresh DAG; using last cached value")
 
+		storage_report = await self.storage_agent.analyze(namespace)
+		await asyncio.sleep(1)
+
 		anomalies = self._detect_anomalies(history_frame, affected_pod)
 		severity = self._severity_from_anomalies(anomalies)
 		causal_chain = self._derive_causal_chain(dag, affected_pod)
+		storage_chain = [
+			f"{candidate.source_pod} PVC write spike ({candidate.io_spike_ratio:.1f}x baseline) -> "
+			f"{candidate.target_pod} restart ({candidate.lag_seconds}s lag)"
+			for candidate in storage_report.causal_candidates
+			if candidate.lag_seconds < 120 and candidate.confidence > 0.70
+		]
+		if storage_chain:
+			causal_chain = storage_chain + causal_chain
 		pod_metrics = current_metrics.get(affected_pod, {})
 
 		symptom_vector = self._build_symptom_vector(pod_metrics, anomalies, causal_chain)
@@ -109,6 +122,7 @@ class SupervisorAgent:
 			"anomalies": anomalies,
 			"causal_chain": causal_chain,
 			"dag": dag,
+			"storage_report": storage_report,
 			"severity": severity,
 			"symptom_vector": symptom_vector,
 			"error_signature": error_signature,
@@ -202,8 +216,9 @@ class SupervisorAgent:
 			"3. Always describe the causal chain before proposing a fix.\n"
 			"4. Proposed fixes must be specific and minimal (single change where possible).\n"
 			"5. If confidence < 0.60, clearly state that human review is required.\n"
-			"6. Output MUST be valid JSON only. No prose, no markdown, no extra keys.\n"
-			"7. Required keys: root_cause, causal_chain, proposed_fix, confidence, confidence_rationale.\n\n"
+			"6. Always check storage_report.causal_candidates before finalizing root cause. High PVC I/O preceding a pod restart is a confirmed causal relationship, not a correlation.\n"
+			"7. Output MUST be valid JSON only. No prose, no markdown, no extra keys.\n"
+			"8. Required keys: root_cause, causal_chain, proposed_fix, confidence, confidence_rationale.\n\n"
 			"OUTPUT SPEC:\n"
 			"root_cause: string, evidence-based sentence.\n"
 			"causal_chain: array of strings, ordered cause -> effect.\n"
@@ -237,6 +252,16 @@ class SupervisorAgent:
 				"nl_summary": memory_match.record.nl_summary,
 			}
 
+		storage_report = evidence.get("storage_report")
+		storage_summary = None
+		if storage_report:
+			storage_summary = {
+				"io_anomalies": [asdict(item) for item in storage_report.io_anomalies[:6]],
+				"causal_candidates": [asdict(item) for item in storage_report.causal_candidates[:6]],
+				"high_write_pods": [asdict(item) for item in storage_report.high_write_pods[:6]],
+				"disk_pressure_events": [asdict(item) for item in storage_report.disk_pressure_events[:6]],
+			}
+
 		evidence_summary = {
 			"affected_pod": evidence.get("affected_pod"),
 			"namespace": evidence.get("namespace"),
@@ -247,6 +272,7 @@ class SupervisorAgent:
 			"dag_top_edges": condensed_edges,
 			"error_signature": evidence.get("error_signature"),
 			"symptom_vector": evidence.get("symptom_vector"),
+			"storage_report": storage_summary,
 			"memory_context": memory_context,
 		}
 

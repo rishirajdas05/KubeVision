@@ -8,6 +8,7 @@ export interface DagEdge {
   lag_seconds: number;
   causal_strength: number;
   causal_type: CausalType;
+  label?: string;
 }
 
 export interface DagData {
@@ -108,6 +109,68 @@ export interface MemoryStats {
   top_patterns: TopPattern[];
 }
 
+export interface PVCMetrics {
+  pod_name: string;
+  namespace: string;
+  pvc_name: string;
+  read_iops: number;
+  write_iops: number;
+  read_bytes_per_sec: number;
+  write_bytes_per_sec: number;
+  capacity_used_pct: number;
+  read_iops_baseline: number;
+  write_iops_baseline: number;
+}
+
+export interface DiskPressureEvent {
+  pod_name: string;
+  timestamp: string;
+  duration_seconds: number;
+}
+
+export interface IOAnomaly {
+  pod_name: string;
+  pvc_name: string;
+  metric: string;
+  current_value: number;
+  baseline_mean: number;
+  z_score: number;
+  severity: string;
+}
+
+export interface CausalCandidate {
+  source_pod: string;
+  target_pod: string;
+  lag_seconds: number;
+  io_spike_ratio: number;
+  confidence: number;
+}
+
+export interface StorageAgentReport {
+  pvcs: PVCMetrics[];
+  disk_pressure_events: DiskPressureEvent[];
+  io_anomalies: IOAnomaly[];
+  high_write_pods: PVCMetrics[];
+  causal_candidates: CausalCandidate[];
+}
+
+export interface AgentStatus {
+  agent_id: string;
+  display_name: string;
+  state: string;
+  pods_watched: number;
+  last_run_seconds_ago: number;
+  current_focus: string | null;
+  summary: string;
+}
+
+export type TimeSeriesMetric = "cpu" | "memory" | "pvc_write" | "network";
+
+export interface TimeSeriesPoint {
+  timestamp: string;
+  value: number;
+}
+
 export type ToastTone = "success" | "error" | "info";
 
 export interface Toast {
@@ -125,4 +188,13 @@ export type LiveMessage =
         generated_at: string;
       };
     }
-  | { type: "new_incident"; payload: Incident };
+  | { type: "new_incident"; payload: Incident }
+  | { type: "storage_update"; payload: StorageAgentReport }
+  | { type: "agent_status_update"; payload: AgentStatus[] }
+  | {
+      type: "timeseries_update";
+      payload: {
+        pod_name: string;
+        metrics: Record<TimeSeriesMetric, TimeSeriesPoint[]>;
+      };
+    };

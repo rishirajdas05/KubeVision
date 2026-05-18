@@ -58,3 +58,53 @@ class IncidentMemoryRecord:
             "outcome": self.outcome.to_dict(),
             "nl_summary": self.nl_summary,
         }
+
+
+@dataclass(frozen=True)
+class DiskPressureEvent:
+    pod_name: str
+    timestamp: str
+    duration_seconds: int
+
+
+@dataclass(frozen=True)
+class PVCMetrics:
+    pod_name: str
+    namespace: str
+    pvc_name: str
+    read_iops: float
+    write_iops: float
+    read_bytes_per_sec: float
+    write_bytes_per_sec: float
+    capacity_used_pct: float
+    read_iops_baseline: float
+    write_iops_baseline: float
+
+
+@dataclass(frozen=True)
+class IOAnomaly:
+    pod_name: str
+    pvc_name: str
+    metric: str
+    current_value: float
+    baseline_mean: float
+    z_score: float
+    severity: str
+
+
+@dataclass(frozen=True)
+class CausalCandidate:
+    source_pod: str
+    target_pod: str
+    lag_seconds: int
+    io_spike_ratio: float
+    confidence: float
+
+
+@dataclass(frozen=True)
+class StorageAgentReport:
+    pvcs: list[PVCMetrics]
+    disk_pressure_events: list[DiskPressureEvent]
+    io_anomalies: list[IOAnomaly]
+    high_write_pods: list[PVCMetrics]
+    causal_candidates: list[CausalCandidate]

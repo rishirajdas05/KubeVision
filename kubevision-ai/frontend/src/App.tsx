@@ -1,8 +1,10 @@
 import AgentInsights from "./components/AgentInsights";
+import AgentStatusBar from "./components/AgentStatusBar";
 import AnomalyTimeline from "./components/AnomalyTimeline";
 import DependencyGraph from "./components/DependencyGraph";
 import IncidentQueue from "./components/IncidentQueue";
 import MemoryHealth from "./components/MemoryHealth";
+import StoragePanel from "./components/StoragePanel";
 import ToastStack from "./components/ToastStack";
 import { useClusterData } from "./hooks/useClusterData";
 import { useWebSocket } from "./hooks/useWebSocket";
@@ -77,17 +79,25 @@ export default function App() {
           </div>
         </header>
 
+        <div className="mt-6 enter-rise">
+          <AgentStatusBar />
+        </div>
+
         <div className="mt-6 enter-rise enter-delay-1">
           <DependencyGraph />
         </div>
 
-        <div className="mt-6 enter-rise enter-delay-2">
-          <AnomalyTimeline />
+        <div className="mt-6 enter-rise enter-delay-1">
+          <StoragePanel />
         </div>
 
-        <div className="mt-6 grid gap-6 enter-rise enter-delay-2 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,0.9fr)]">
-          <IncidentQueue />
+        <div className="mt-6 grid gap-6 enter-rise enter-delay-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          <AnomalyTimeline />
           <AgentInsights />
+        </div>
+
+        <div className="mt-6 grid gap-6 enter-rise enter-delay-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]">
+          <IncidentQueue />
           <MemoryHealth />
         </div>
       </div>

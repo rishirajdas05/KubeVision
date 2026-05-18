@@ -4,6 +4,7 @@ import asyncio
 import logging
 from collections import Counter
 from contextlib import asynccontextmanager
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
@@ -12,10 +13,12 @@ from fastapi import Body, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
 from agents.kubepatch import KubePatchAgent
+from agents.storage_agent import StorageAgent
 from agents.supervisor import SupervisorAgent
 from causal.engine import CausalDiscoveryEngine
 from causal.prometheus_client import PrometheusClient
 from config import get_settings
+from memory.schemas import StorageAgentReport
 from memory.store import MemoryStore
 from simulator.kubetwin import KubeTwin
 
@@ -54,6 +57,17 @@ class ConnectionManager:
                     self._connections.discard(websocket)
 
 
+@dataclass(frozen=True)
+class AgentStatus:
+    agent_id: str
+    display_name: str
+    state: str
+    pods_watched: int
+    last_run_seconds_ago: int
+    current_focus: str | None
+    summary: str
+
+
 settings = get_settings()
 prometheus = PrometheusClient(settings.prometheus_url)
 causal_engine = CausalDiscoveryEngine(
@@ -67,11 +81,98 @@ kubepatch_agent = KubePatchAgent(settings)
 memory_store = MemoryStore(settings)
 supervisor_agent = SupervisorAgent(settings, prometheus, causal_engine, memory_store)
 kube_twin = KubeTwin(settings, prometheus)
+storage_agent = StorageAgent(prometheus)
+
+STORAGE_REPORT: StorageAgentReport | None = None
+STORAGE_REPORT_UPDATED_AT: datetime | None = None
 
 INCIDENTS: dict[str, dict[str, Any]] = {}
 BACKGROUND_TASKS: list[asyncio.Task[None]] = []
 
 logger.warning("INCIDENTS store is in-memory only. Pod restart will clear all incidents.")
+
+
+def build_agent_statuses() -> list[AgentStatus]:
+    now = datetime.now(timezone.utc)
+    storage_state = "idle"
+    storage_focus = None
+    storage_summary = "Monitoring PVC I/O"
+    storage_pods = len(STORAGE_REPORT.pvcs) if STORAGE_REPORT else 0
+    storage_last_run = (
+        int((now - STORAGE_REPORT_UPDATED_AT).total_seconds())
+        if STORAGE_REPORT_UPDATED_AT
+        else 0
+    )
+    if STORAGE_REPORT:
+        if STORAGE_REPORT.causal_candidates:
+            candidate = STORAGE_REPORT.causal_candidates[0]
+            storage_state = "critical"
+            storage_focus = candidate.source_pod
+            storage_summary = f"PVC write {candidate.io_spike_ratio:.1f}x baseline"
+        elif STORAGE_REPORT.io_anomalies:
+            anomaly = STORAGE_REPORT.io_anomalies[0]
+            storage_state = "anomaly"
+            storage_focus = anomaly.pod_name
+            storage_summary = "PVC I/O anomaly detected"
+
+    latest_incident = None
+    if INCIDENTS:
+        latest_incident = max(INCIDENTS.values(), key=lambda item: item.get("created_at", ""))
+
+    memory_state = "idle"
+    memory_focus = None
+    memory_summary = "Monitoring memory pressure"
+    if latest_incident:
+        memory_focus = latest_incident.get("affected_pod")
+        memory_state = "analyzing"
+        memory_summary = f"{memory_focus or 'pod'} flagged"
+        if latest_incident.get("severity") in {"critical", "high"}:
+            memory_state = "critical"
+
+    cpu_state = "idle" if not latest_incident else "analyzing"
+    cpu_summary = "Monitoring CPU anomalies" if cpu_state == "idle" else "Checking cascade"
+
+    log_state = "idle" if not latest_incident else "analyzing"
+    log_summary = "Monitoring logs" if log_state == "idle" else "Reviewing error logs"
+
+    return [
+        AgentStatus(
+            agent_id="cpu_agent",
+            display_name="CPU Agent",
+            state=cpu_state,
+            pods_watched=len(INCIDENTS) if INCIDENTS else 0,
+            last_run_seconds_ago=2,
+            current_focus=latest_incident.get("affected_pod") if latest_incident else None,
+            summary=cpu_summary,
+        ),
+        AgentStatus(
+            agent_id="memory_agent",
+            display_name="Memory Agent",
+            state=memory_state,
+            pods_watched=len(INCIDENTS) if INCIDENTS else 0,
+            last_run_seconds_ago=1,
+            current_focus=memory_focus,
+            summary=memory_summary,
+        ),
+        AgentStatus(
+            agent_id="storage_agent",
+            display_name="Storage Agent",
+            state=storage_state,
+            pods_watched=storage_pods,
+            last_run_seconds_ago=storage_last_run,
+            current_focus=storage_focus,
+            summary=storage_summary,
+        ),
+        AgentStatus(
+            agent_id="log_agent",
+            display_name="Log/IO Agent",
+            state=log_state,
+            pods_watched=len(INCIDENTS) if INCIDENTS else 0,
+            last_run_seconds_ago=5,
+            current_focus=latest_incident.get("affected_pod") if latest_incident else None,
+            summary=log_summary,
+        ),
+    ]
 
 
 async def dag_broadcast_loop() -> None:
@@ -107,10 +208,29 @@ async def metric_broadcast_loop() -> None:
         await asyncio.sleep(15)
 
 
+async def storage_broadcast_loop() -> None:
+    global STORAGE_REPORT, STORAGE_REPORT_UPDATED_AT
+    while True:
+        try:
+            report = await storage_agent.analyze(settings.default_namespace)
+            STORAGE_REPORT = report
+            STORAGE_REPORT_UPDATED_AT = datetime.now(timezone.utc)
+            await connections.broadcast({"type": "storage_update", "payload": asdict(report)})
+            await connections.broadcast(
+                {"type": "agent_status_update", "payload": [asdict(status) for status in build_agent_statuses()]}
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Storage broadcast loop failed")
+        await asyncio.sleep(30)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     BACKGROUND_TASKS.append(asyncio.create_task(dag_broadcast_loop()))
     BACKGROUND_TASKS.append(asyncio.create_task(metric_broadcast_loop()))
+    BACKGROUND_TASKS.append(asyncio.create_task(storage_broadcast_loop()))
     yield
     for task in BACKGROUND_TASKS:
         task.cancel()
@@ -291,6 +411,32 @@ async def get_memory_stats() -> dict[str, Any]:
     }
 
 
+@app.get("/api/storage/pvcs")
+async def list_storage_pvcs() -> list[dict[str, Any]]:
+    if not STORAGE_REPORT:
+        return []
+    return [asdict(pvc) for pvc in STORAGE_REPORT.pvcs]
+
+
+@app.get("/api/storage/anomalies")
+async def list_storage_anomalies() -> list[dict[str, Any]]:
+    if not STORAGE_REPORT:
+        return []
+    return [asdict(anomaly) for anomaly in STORAGE_REPORT.io_anomalies]
+
+
+@app.get("/api/storage/causal-candidates")
+async def list_storage_causal_candidates() -> list[dict[str, Any]]:
+    if not STORAGE_REPORT:
+        return []
+    return [asdict(candidate) for candidate in STORAGE_REPORT.causal_candidates]
+
+
+@app.get("/api/agents/status")
+async def list_agent_statuses() -> list[dict[str, Any]]:
+    return [asdict(status) for status in build_agent_statuses()]
+
+
 @app.post("/api/incidents/{incident_id}/resolve")
 async def resolve_incident(incident_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     incident = INCIDENTS.get(incident_id)
@@ -352,6 +498,9 @@ async def create_test_incident() -> dict[str, Any]:
     incident_id = incident["id"]
     INCIDENTS[incident_id] = incident
     await connections.broadcast({"type": "new_incident", "payload": incident})
+    await connections.broadcast(
+        {"type": "agent_status_update", "payload": [asdict(status) for status in build_agent_statuses()]}
+    )
     return incident
 
 
@@ -431,6 +580,11 @@ async def live_websocket(websocket: WebSocket) -> None:
     await connections.connect(websocket)
     try:
         await websocket.send_json({"type": "dag_update", "payload": await causal_engine.get_last_dag()})
+        if STORAGE_REPORT:
+            await websocket.send_json({"type": "storage_update", "payload": asdict(STORAGE_REPORT)})
+        await websocket.send_json(
+            {"type": "agent_status_update", "payload": [asdict(status) for status in build_agent_statuses()]}
+        )
         while True:
             await websocket.receive_text()
     except WebSocketDisconnect:

@@ -10,6 +10,7 @@ import ReactFlow, {
   type Node,
   type NodeProps,
 } from "reactflow";
+import TimeSeriesPanel from "./TimeSeriesPanel";
 import { useClusterStore } from "../store/clusterStore";
 import type { DagEdge, Incident, PodMetrics, PodStatus } from "../types";
 
@@ -168,6 +169,7 @@ export default function DependencyGraph() {
   const incidents = useClusterStore((state) => state.incidents);
   const setIncidents = useClusterStore((state) => state.setIncidents);
   const pushToast = useClusterStore((state) => state.pushToast);
+  const setSelectedPodGlobal = useClusterStore((state) => state.setSelectedPod);
   const [selectedPod, setSelectedPod] = useState<string | null>(null);
   const [sideDiffOpen, setSideDiffOpen] = useState(false);
   const [approvingId, setApprovingId] = useState<string | null>(null);
@@ -218,7 +220,7 @@ export default function DependencyGraph() {
           id,
           source: edge.source,
           target: edge.target,
-          label: `${edge.lag_seconds}s lag | ${edge.causal_strength.toFixed(2)} strength`,
+          label: edge.label ?? `${edge.lag_seconds}s lag | ${edge.causal_strength.toFixed(2)} strength`,
           animated: true,
           className: "causal-edge",
           markerEnd: { type: MarkerType.ArrowClosed, color: highlighted ? "#dc2626" : "#ef4444" },
@@ -247,6 +249,10 @@ export default function DependencyGraph() {
   useEffect(() => {
     setSideDiffOpen(false);
   }, [selectedPod]);
+
+  useEffect(() => {
+    setSelectedPodGlobal(selectedPod);
+  }, [selectedPod, setSelectedPodGlobal]);
 
   const refreshIncidents = async () => {
     const response = await fetch(`${API_BASE_URL}/api/incidents`);
@@ -342,7 +348,7 @@ export default function DependencyGraph() {
           </div>
         </div>
 
-        <div className="relative min-h-[560px]">
+        <div className="relative h-[560px] min-h-[560px]">
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -371,26 +377,7 @@ export default function DependencyGraph() {
               <div className="eyebrow">Selected pod</div>
               <h2 className="mt-2 break-words text-lg font-display text-[color:var(--ink-strong)]">{selectedPod}</h2>
             </div>
-            <dl className="grid grid-cols-2 gap-3 text-sm">
-              <div className="rounded-lg border border-[color:var(--border-soft)] bg-white/80 p-3">
-                <dt className="text-xs text-[color:var(--ink-soft)]">CPU</dt>
-                <dd className="mt-1 font-semibold text-[color:var(--ink-strong)]">{cpuDisplay(selectedMetrics)}</dd>
-              </div>
-              <div className="rounded-lg border border-[color:var(--border-soft)] bg-white/80 p-3">
-                <dt className="text-xs text-[color:var(--ink-soft)]">Memory</dt>
-                <dd className="mt-1 font-semibold text-[color:var(--ink-strong)]">{metricPercent(selectedMetrics)}%</dd>
-              </div>
-              <div className="rounded-lg border border-[color:var(--border-soft)] bg-white/80 p-3">
-                <dt className="text-xs text-[color:var(--ink-soft)]">Working set</dt>
-                <dd className="mt-1 font-semibold text-[color:var(--ink-strong)]">
-                  {formatBytes(selectedMetrics?.memory_working_set)}
-                </dd>
-              </div>
-              <div className="rounded-lg border border-[color:var(--border-soft)] bg-white/80 p-3">
-                <dt className="text-xs text-[color:var(--ink-soft)]">Restarts</dt>
-                <dd className="mt-1 font-semibold text-[color:var(--ink-strong)]">{selectedMetrics?.restart_count ?? 0}</dd>
-              </div>
-            </dl>
+            <TimeSeriesPanel podName={selectedPod} />
             <div className="rounded-lg border border-[color:var(--border-soft)] bg-white/80 p-3">
               <div className="text-xs uppercase text-[color:var(--ink-soft)]">Last anomaly</div>
               {lastIncident ? (
