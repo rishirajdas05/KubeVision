@@ -9,6 +9,7 @@ import ToastStack from "./components/ToastStack";
 import { useClusterData } from "./hooks/useClusterData";
 import { useWebSocket } from "./hooks/useWebSocket";
 import { useClusterStore } from "./store/clusterStore";
+import { useDemoMode } from "./demo/useDemoMode";
 
 type StatusTone = "positive" | "warning" | "critical";
 
@@ -33,6 +34,7 @@ function StatusPill({
 }
 
 export default function App() {
+  useDemoMode(true);
   useWebSocket();
   const { dagQuery, metricsQuery } = useClusterData();
   const dag = useClusterStore((state) => state.dag);
